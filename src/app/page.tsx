@@ -26,9 +26,9 @@ export default function Home() {
     setLoading(true);
     try {
       // If user requested a grid, augment the prompt to ask Gemini to produce
-      // a 3x3 grid image (single square PNG containing 9 tiles separated by thin gutters).
+      // a 3x3 grid image (single square PNG containing 9 tiles with no separation).
       const finalPrompt = generateGrid
-        ? `${p}\n\nInstruction: Create a single square PNG that is exactly a 3x3 grid (3 columns x 3 rows). Each cell should contain a distinct image, separated by thin white gutters. Make the overall image high-resolution and square so it can be cleanly cropped into nine equal tiles.`
+        ? `${p}\n\nInstruction: Create a single square PNG that is exactly a 3x3 grid (3 columns x 3 rows). Each cell should contain a distinct image, with no separation between them. Do not add any numbers or text to the images. Make the overall image high-resolution and square so it can be cleanly cropped into nine equal tiles.`
         : p;
 
       const res = await fetch("/api/generate", {
@@ -63,7 +63,7 @@ export default function Home() {
   async function createTilesFromBase64(base64: string) {
     return new Promise<string[]>(async (resolve, reject) => {
       try {
-        const img = document.createElement('img');
+        const img = document.createElement("img");
         img.crossOrigin = "anonymous" as any;
         img.src = `data:image/png;base64,${base64}`;
         await new Promise((r, rej) => {
@@ -99,7 +99,17 @@ export default function Home() {
             canvas.height = tileH;
             const ctx = canvas.getContext("2d");
             if (!ctx) throw new Error("Canvas not supported");
-            ctx.drawImage(tmp, c * tileW, r * tileH, tileW, tileH, 0, 0, tileW, tileH);
+            ctx.drawImage(
+              tmp,
+              c * tileW,
+              r * tileH,
+              tileW,
+              tileH,
+              0,
+              0,
+              tileW,
+              tileH,
+            );
             const dataUrl = canvas.toDataURL("image/png");
             results.push(dataUrl);
           }
@@ -121,7 +131,7 @@ export default function Home() {
     // Load all tile images
     const images: HTMLImageElement[] = [];
     for (const url of tilesDataUrls) {
-      const im = document.createElement('img');
+      const im = document.createElement("img");
       im.src = url;
       await new Promise((r, rej) => {
         im.onload = () => r(true);
@@ -140,7 +150,9 @@ export default function Home() {
     if (!ctx) throw new Error("Canvas not supported");
 
     // Capture stream and start MediaRecorder
-    const stream = (canvas as any).captureStream ? (canvas as any).captureStream(30) : null;
+    const stream = (canvas as any).captureStream
+      ? (canvas as any).captureStream(30)
+      : null;
     if (!stream) {
       setRecording(false);
       setStatus(null);
@@ -203,12 +215,30 @@ export default function Home() {
     setStatus(null);
     setVideoUrl(null);
     try {
-      if (!imageBase64) throw new Error("No generated image to create a reel from");
+      if (!imageBase64)
+        throw new Error("No generated image to create a reel from");
       setStatus("Slicing image into tiles...");
       const t = await createTilesFromBase64(imageBase64);
       setTiles(t);
+      // Do not start recording immediately — allow user to preview the horizontal
+      // sequence and then explicitly start the recording.
+      setStatus("Preview ready — click 'Start Recording' to record the reel");
+    } catch (err: any) {
+      setError(err?.message || String(err));
+      setStatus(null);
+    }
+  }
+
+  // Start recording from already-prepared tiles
+  async function handleStartRecording() {
+    setError(null);
+    if (!tiles) {
+      setError("No tiles available to record");
+      return;
+    }
+    try {
       setStatus("Starting recording...");
-      await recordReel(t);
+      await recordReel(tiles);
     } catch (err: any) {
       setError(err?.message || String(err));
       setStatus(null);
@@ -218,7 +248,10 @@ export default function Home() {
   return (
     <div className="min-h-screen p-8 flex flex-col gap-6 items-center">
       <h1 className="text-2xl font-bold">Simple Image Generator</h1>
-      <form onSubmit={handleSubmit} className="w-full max-w-2xl flex flex-col gap-3">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-2xl flex flex-col gap-3"
+      >
         <textarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
@@ -267,7 +300,9 @@ export default function Home() {
             className="w-full rounded border"
           />
         ) : (
-          <div className="text-sm text-gray-500">Your image will appear here</div>
+          <div className="text-sm text-gray-500">
+            Your image will appear here
+          </div>
         )}
       </div>
 
@@ -282,24 +317,47 @@ export default function Home() {
             >
               {recording ? "Recording..." : "Create Reel"}
             </button>
-            {status && <div className="text-sm text-gray-400 self-center">{status}</div>}
+            <button
+              type="button"
+              onClick={handleStartRecording}
+              disabled={recording || !tiles}
+              className="px-4 py-2 bg-indigo-600 text-white rounded disabled:opacity-60"
+            >
+              {recording ? "Recording..." : "Start Recording"}
+            </button>
+            {status && (
+              <div className="text-sm text-gray-400 self-center">{status}</div>
+            )}
           </div>
 
           {error && <div className="text-red-600">{error}</div>}
 
           {tiles && (
-            <div className="grid grid-cols-3 gap-2 mt-2">
-              {tiles.map((t, i) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={i} src={t} alt={`tile-${i}`} className="w-full border rounded" />
-              ))}
+            <div className="mt-2">
+              <div className="flex gap-2 overflow-x-auto py-2">
+                {tiles.map((t, i) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <div key={i} className="flex-shrink-0 w-40 h-40 border rounded overflow-hidden bg-white">
+                    <img src={t} alt={`tile-${i}`} className="w-full h-full object-cover" />
+                  </div>
+                ))}
+              </div>
+              <div className="text-xs text-gray-500 mt-1">Preview: left-to-right order of the reel (tile 0 → tile 8)</div>
             </div>
           )}
 
           {videoUrl && (
             <div className="flex flex-col gap-2 mt-3">
-              <video src={videoUrl} controls className="w-full rounded border" />
-              <a href={videoUrl} download={`reel.webm`} className="text-sm text-blue-500">
+              <video
+                src={videoUrl}
+                controls
+                className="w-full rounded border"
+              />
+              <a
+                href={videoUrl}
+                download={`reel.webm`}
+                className="text-sm text-blue-500"
+              >
                 Download reel
               </a>
             </div>
